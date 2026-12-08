@@ -1,3 +1,4 @@
+import gc
 import inspect
 import math
 import os
@@ -273,7 +274,7 @@ def inspect_and_preview(
                     outline,
                     print_page_num,
                 )
-                pix = preview_doc[0].get_pixmap(dpi=150)
+                pix = preview_doc[0].get_pixmap(dpi=100)
                 preview_img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
 
             paper_label = paper_size.split(" ")[0]
@@ -367,6 +368,7 @@ def create_micro_xerox_pdf(
         f"Ready! Created **{Path(out_path).name}** ({out_size}) — "
         f"{len(selected_pages)} pages arranged onto {len(sheets)} sheet(s)."
     )
+    gc.collect()
     return out_path, status
 
 
@@ -393,7 +395,6 @@ def sync_merge_files(uploaded_files, current_order):
     uploaded = uploaded_files or []
     existing = current_order or []
 
-    # Keep previously ordered files still present, then append newly uploaded files
     uploaded_set = set(uploaded)
     new_order = [p for p in existing if p in uploaded_set]
     existing_set = set(new_order)
@@ -477,6 +478,7 @@ def merge_pdfs(ordered_files, output_name):
         f"Ready! Merged **{len(files)} files** ({total_pages} pages total) into "
         f"**{clean_name}** ({out_size})."
     )
+    gc.collect()
     return out_path, status, gr.update(interactive=True)
 
 
@@ -497,7 +499,10 @@ custom_css = """
 theme = gr.themes.Soft(primary_hue="blue", neutral_hue="slate")
 
 use_launch_theme = "theme" in inspect.signature(gr.Blocks.launch).parameters
-blocks_kwargs = {"title": "MicroXerox & PDF Merger"}
+blocks_kwargs = {
+    "title": "MicroXerox & PDF Merger",
+    "delete_cache": (1800, 1800),
+}
 if not use_launch_theme:
     blocks_kwargs.update({"theme": theme, "css": custom_css})
 
@@ -664,23 +669,36 @@ with gr.Blocks(**blocks_kwargs) as demo:
         preview_sheet_num,
     ]
 
-    for ctrl in layout_controls:
+    instant_controls = [
+        pdf_input,
+        pages_per_sheet,
+        booklet_mode,
+        paper_size,
+        orientation,
+        page_range,
+        reading_order,
+        outline,
+        print_page_num,
+    ]
+    for ctrl in instant_controls:
         ctrl.change(
             fn=inspect_and_preview,
             inputs=preview_inputs,
             outputs=preview_outputs,
         )
 
-    preview_sheet_num.input(
-        fn=inspect_and_preview,
-        inputs=preview_inputs,
-        outputs=preview_outputs,
-    )
+    for slider in (margin_mm, gap_mm, preview_sheet_num):
+        slider.release(
+            fn=inspect_and_preview,
+            inputs=preview_inputs,
+            outputs=preview_outputs,
+        )
 
     convert_btn.click(
         fn=create_micro_xerox_pdf,
         inputs=layout_controls[:1] + [quality] + layout_controls[1:],
         outputs=[pdf_output, status_md],
+        concurrency_id="pdf_cpu",
     )
 
     # ---- Merge Events ----
@@ -718,6 +736,7 @@ with gr.Blocks(**blocks_kwargs) as demo:
         fn=merge_pdfs,
         inputs=[merge_state, merged_filename],
         outputs=[merge_output, merge_status, send_to_micro_btn],
+        concurrency_id="pdf_cpu",
     )
 
     send_to_micro_btn.click(
@@ -736,4 +755,5 @@ if __name__ == "__main__":
     if use_launch_theme:
         launch_kwargs.update({"theme": theme, "css": custom_css})
 
+    demo.queue(default_concurrency_limit=1, max_size=10)
     demo.launch(**launch_kwargs)
